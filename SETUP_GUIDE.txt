@@ -1,0 +1,988 @@
+================================================================================
+  AI-BASED FLOOD PREDICTION AND ALERT SYSTEM
+  Using Luckfox Pico Plus (RV1103)
+  
+  COMPLETE SETUP GUIDE — From Zero to Running
+  
+  Author: Thirukarthick
+  Board:  Luckfox Pico Plus (RV1103, armv7l, 64MB RAM, Buildroot, uClibc)
+================================================================================
+
+This guide covers every issue faced during development so a new person
+can set up this project without repeating the same struggles.
+Read the KNOWN ISSUES section carefully before starting.
+
+================================================================================
+TABLE OF CONTENTS
+================================================================================
+1.  Hardware Requirements
+2.  Software Requirements
+3.  Circuit Wiring
+4.  PC/Laptop Setup
+5.  WSL Setup (for RKNN model conversion)
+6.  Train the AI Model (Google Colab)
+7.  Convert Model to RKNN (WSL)
+8.  Compile C Inference Binary (WSL)
+9.  Board First-Time Setup
+10. Deploy Python Code to Board
+11. Install paho-mqtt on Board
+12. Configure USB Network (Windows)
+13. Run the System
+14. Test Simulation Mode
+15. Alert System Setup (SMS + Gmail)
+16. Auto-boot Setup
+17. Known Issues and Fixes (READ THIS!)
+18. Quick Reference Commands
+
+================================================================================
+1. HARDWARE REQUIREMENTS
+================================================================================
+
+Board:
+  - Luckfox Pico Plus (RV1103, NOT Pico or Pico Pro)
+  - Comes with micro-USB cable
+
+Sensors:
+  - 2x HC-SR04 Ultrasonic Distance Sensor (5V)
+  - 1x Rain/Water Detection Sensor Module (FC-37 or YL-83)
+  - 1x YF-S201 Water Flow Sensor (5V)
+
+Actuators:
+  - 1x Active Buzzer (3.3V or 5V)
+  - 2x LED (any color) + 2x 330Ω resistors
+  - 3x Tactile Push Button
+
+Logic Level Converter:
+  - 1x Bi-directional LLC module (4-channel)
+  - Required for: US1_ECHO, US2_ECHO, FLOW_PIN (5V->3.3V)
+
+Other:
+  - Breadboard and jumper wires
+  - USB-A to micro-USB cable (for board power + data)
+  - Windows PC or Linux PC
+
+================================================================================
+2. SOFTWARE REQUIREMENTS
+================================================================================
+
+On Windows PC:
+  - Windows 10/11
+  - WSL2 with Ubuntu 24.04
+  - Python 3.14 (for Windows, used for other tasks)
+  - Mosquitto MQTT broker (https://mosquitto.org/download/)
+  - OpenSSH (built into Windows 10/11)
+  - Git for Windows
+
+On WSL (Ubuntu 24.04):
+  - Python 3.11 (for RKNN toolkit — 3.12 does NOT work)
+  - ARM cross-compiler (armv7-eabihf uclibc)
+  - RKNN toolkit 1.6.0
+
+On Google Colab:
+  - Free account at colab.research.google.com
+  - PyTorch, ONNX (auto-installed in notebook)
+
+================================================================================
+3. CIRCUIT WIRING
+================================================================================
+
+IMPORTANT: The board runs at 3.3V. HC-SR04 and YF-S201 output 5V signals.
+Using 5V directly on GPIO will damage the board. Use LLC for echo/signal pins.
+
+PIN MAP:
+  Signal        GPIO#   Board Pin   Notes
+  -----------   ------  ----------  ----------------------------------
+  US1_TRIG      55      Pin 4       Direct (output, 3.3V safe)
+  US1_ECHO      54      Pin 5       Via LLC (input, 5V->3.3V)
+  US2_TRIG      50      Pin 15      Direct (output, 3.3V safe)
+  US2_ECHO      51      Pin 16      Via LLC (input, 5V->3.3V)
+  RAIN_PIN      52      Pin 7       Direct (input, 3.3V)
+  FLOW_PIN      56      Pin 19      Via LLC (input, 5V->3.3V)
+  BTN_FLOOD     48      Pin 12      Active HIGH (one leg to 3.3V)
+  BTN_NORMAL    49      Pin 14      Active HIGH (one leg to 3.3V)
+  BTN_STOP      97      Pin 29      Active HIGH (one leg to 3.3V)
+  LED_INTERNET  101     Pin 24      330Ω to GND
+  LED_MQTT      100     Pin 25      330Ω to GND
+  BUZZER_PIN    53      Pin 6       Active buzzer direct
+  VCC 3.3V      -       Pin 1/17    Sensor power (for 3.3V sensors)
+  GND           -       Pin 3/9/20  Common ground
+
+BUTTON WIRING (all 3 buttons wired the same way):
+  GPIO pin ──── button leg 1
+  3.3V     ──── button leg 2
+  (No resistor needed — board has internal pull handling)
+
+LLC WIRING:
+  LLC LV  ──── 3.3V (board pin 1)
+  LLC HV  ──── 5V (sensor VCC)
+  LLC GND ──── GND
+  LV1 ──── GPIO (board side)
+  HV1 ──── Sensor ECHO/Signal pin
+
+RAIN SENSOR:
+  VCC ──── 3.3V (board pin 1)
+  GND ──── GND
+  DO  ──── GPIO 52 (pin 7)
+  NOTE: Check RAIN_ACTIVE_LEVEL in config.py (True or False)
+        If rain shows YES when not raining, flip this value.
+
+================================================================================
+4. PC/LAPTOP SETUP
+================================================================================
+
+STEP 1: Install Mosquitto MQTT Broker
+  Windows: Download from https://mosquitto.org/download/
+  Install to C:\Program Files\mosquitto\
+  
+  Create config file C:\mosquitto\mosquitto.conf:
+    listener 1884
+    allow_anonymous true
+  
+  Start broker (run in PowerShell):
+    & "C:\Program Files\mosquitto\mosquitto.exe" -c C:\mosquitto\mosquitto.conf -v
+  
+  Auto-start on boot (run as Administrator):
+    sc create mosquitto binPath= "\"C:\Program Files\mosquitto\mosquitto.exe\" -c C:\mosquitto\mosquitto.conf"
+    sc start mosquitto
+
+STEP 2: Enable Internet Connection Sharing (USB-RNDIS for board internet)
+  - Connect board via USB
+  - Open: Network and Sharing Center
+  - Find your WiFi/Ethernet connection (that has internet)
+  - Properties -> Sharing -> Allow other network users
+  - Select the USB network adapter (RNDIS/Ethernet Gadget)
+  - This gives the board internet via USB
+
+STEP 3: Create flood_pkg directory
+  mkdir C:\flood_pkg
+
+================================================================================
+5. WSL SETUP
+================================================================================
+
+STEP 1: Open WSL as root
+  In PowerShell (Admin):
+    wsl -u root
+
+STEP 2: Install Python 3.11
+  apt install software-properties-common -y
+  add-apt-repository ppa:deadsnakes/ppa -y
+  apt update
+  apt install python3.11 python3.11-venv python3.11-dev -y
+  python3.11 --version   # should show 3.11.x
+
+STEP 3: Install ARM Cross-Compiler
+  Download from: https://toolchains.bootlin.com/
+  Select: armv7-eabihf, uclibc, stable (2024.02-1)
+  
+  cd ~
+  # Download the .tar.bz2 file to your Windows Downloads folder, then:
+  cp /mnt/c/Users/YOUR_USERNAME/Downloads/armv7-eabihf--uclibc--stable-2024.02-1.tar.bz2 ~/
+  tar -xjf armv7-eabihf--uclibc--stable-2024.02-1.tar.bz2
+  
+  # Verify
+  ~/armv7-eabihf--uclibc--stable-2024.02-1/bin/arm-buildroot-linux-uclibcgnueabihf-gcc --version
+
+STEP 4: Download RKNN toolkit 1.6.0
+  cd ~
+  git clone --depth=1 https://github.com/airockchip/rknn-toolkit2.git rknn-toolkit2
+  cd rknn-toolkit2
+  git fetch --tags
+  git checkout v1.6.0
+  git sparse-checkout set rknn-toolkit2/packages
+  git checkout
+  ls rknn-toolkit2/packages/
+  # Should see: rknn_toolkit2-1.6.0+81f21f4d-cp311-cp311-linux_x86_64.whl
+
+STEP 5: Install RKNN toolkit 1.6.0 in virtual environment
+  cd ~
+  python3.11 -m venv rknn16
+  source ~/rknn16/bin/activate
+  
+  # Fix pkg_resources compatibility
+  pip install "setuptools<72"
+  
+  # Install toolkit
+  pip install ~/rknn-toolkit2/rknn-toolkit2/packages/rknn_toolkit2-1.6.0+81f21f4d-cp311-cp311-linux_x86_64.whl
+  
+  # Verify
+  python3 -c "from rknn.api import RKNN; print('RKNN 1.6.0 OK')"
+
+STEP 6: Get RKNN header file
+  # Get from luckfox_pico_rknn_example repo
+  cd ~
+  git clone --depth=1 https://github.com/LuckfoxTECH/luckfox_pico_rknn_example.git
+  
+  # Get rknn_api.h from v1.6.0 tag
+  curl -L "https://raw.githubusercontent.com/airockchip/rknn-toolkit2/v1.6.0/rknpu2/runtime/Linux/librknn_api/include/rknn_api.h" \
+    -o ~/rknn_infer/rknn_api_v1.6.h
+
+STEP 7: Get librknnmrt.so for linking
+  # Copy from the board
+  mkdir -p ~/rknn_infer
+  scp root@192.168.100.22:/oem/usr/lib/librknnmrt.so ~/rknn_infer/librknnmrt.so
+
+================================================================================
+6. TRAIN THE AI MODEL (Google Colab)
+================================================================================
+
+STEP 1: Open https://colab.research.google.com
+STEP 2: Create new notebook
+STEP 3: Copy model/train_model.py from this repo into a code cell
+STEP 4: Run all cells (Runtime -> Run all)
+STEP 5: Wait ~5-10 minutes for training
+STEP 6: Download flood_model_v3.onnx when prompted
+
+IMPORTANT: If you get "ModuleNotFoundError: No module named 'onnxscript'" error:
+  Add this cell before the export cell:
+    !pip install onnxscript -q
+
+IMPORTANT: Model must be exported with dynamo=False for opset 11:
+  torch.onnx.export(model, dummy, 'flood_model_v3.onnx',
+      opset_version=11, dynamo=False, ...)
+
+IMPORTANT: If ONNX exports with external data file (.onnx.data):
+  Run this in Colab to merge into single file:
+    import onnx
+    model = onnx.load('flood_model_v3.onnx', load_external_data=True)
+    onnx.save_model(model, 'flood_model_v3_merged.onnx', save_as_external_data=False)
+    from google.colab import files
+    files.download('flood_model_v3_merged.onnx')
+  Use flood_model_v3_merged.onnx for conversion.
+
+================================================================================
+7. CONVERT MODEL TO RKNN (WSL)
+================================================================================
+
+STEP 1: Copy ONNX model to WSL
+  cp /mnt/c/Users/YOUR_USERNAME/Downloads/flood_model_v3.onnx ~/flood_model_v3.onnx
+  # OR if it has .data file:
+  cp /mnt/c/Users/YOUR_USERNAME/Downloads/flood_model_v3_merged.onnx ~/flood_model_v3.onnx
+
+STEP 2: Fix ONNX model shape (remove dynamic batch dimension)
+  source ~/rknn16/bin/activate
+  python3 << 'EOF'
+  import onnx
+  model = onnx.load('/root/flood_model_v3.onnx')
+  for inp in model.graph.input:
+      for dim in inp.type.tensor_type.shape.dim:
+          if dim.dim_param:
+              dim.dim_value = 1
+              dim.ClearField('dim_param')
+  onnx.save(model, '/root/flood_model_fixed.onnx')
+  print('Fixed - saved to /root/flood_model_fixed.onnx')
+  EOF
+
+STEP 3: Create calibration dataset
+  python3 << 'EOF'
+  import numpy as np, os
+  os.makedirs('/root/calib_dir', exist_ok=True)
+  samples = [
+      [2.0,2.0,1.0,48.0], [5.0,5.0,1.0,35.0], [8.0,8.0,1.0,30.0],
+      [15.0,18.0,1.0,20.0], [20.0,25.0,1.0,15.0], [30.0,35.0,1.0,10.0],
+      [50.0,50.0,0.0,0.0], [70.0,65.0,0.0,0.0], [80.0,90.0,0.0,0.0],
+      [100.0,100.0,0.0,0.0], [25.0,28.0,0.0,20.0], [35.0,40.0,0.0,12.0],
+      [10.0,10.0,1.0,28.0], [60.0,55.0,1.0,2.0], [3.0,4.0,1.0,45.0],
+  ]
+  with open('/root/ds.txt','w') as f:
+      for i,s in enumerate(samples):
+          p = f'/root/calib_dir/s{i}.npy'
+          np.save(p, np.array(s,dtype=np.float32).reshape(1,4))
+          f.write(p+'\n')
+  print(f'Created {len(samples)} calibration files')
+  EOF
+
+STEP 4: Convert to RKNN
+  source ~/rknn16/bin/activate
+  python3 << 'EOF'
+  from rknn.api import RKNN
+  rknn = RKNN(verbose=False)
+  rknn.config(
+      mean_values=[[0,0,0,0]], std_values=[[1,1,1,1]],
+      target_platform='rv1103',
+      quantized_dtype='asymmetric_quantized-8',
+      quantized_algorithm='normal'
+  )
+  ret = rknn.load_onnx(model='/root/flood_model_fixed.onnx', input_size_list=[[1,4]])
+  print(f'load ret={ret}')
+  ret = rknn.build(do_quantization=True, dataset='/root/ds.txt')
+  print(f'build ret={ret}')
+  ret = rknn.export_rknn('/root/flood_final.rknn')
+  print(f'export ret={ret}')
+  rknn.release()
+  EOF
+
+STEP 5: Copy to Windows and then to board
+  cp ~/flood_final.rknn /mnt/c/flood_pkg/flood_final.rknn
+  
+  # In PowerShell:
+  scp C:\flood_pkg\flood_final.rknn root@192.168.100.22:/userdata/model/luckfox_final.rknn
+
+================================================================================
+8. COMPILE C INFERENCE BINARY (WSL)
+================================================================================
+
+The C binary uses the zero-copy API which works on this board.
+Standard rknn_inputs_set/rknn_outputs_get are BROKEN on this board's driver.
+
+STEP 1: Get rknn_api.h (version 1.6.0)
+  mkdir -p ~/rknn_infer
+  cp model/rknn_infer.c ~/rknn_infer/
+  curl -L "https://raw.githubusercontent.com/airockchip/rknn-toolkit2/v1.6.0/rknpu2/runtime/Linux/librknn_api/include/rknn_api.h" \
+    -o ~/rknn_infer/rknn_api.h
+
+STEP 2: Copy librknnmrt.so from board (needed for linking)
+  scp root@192.168.100.22:/oem/usr/lib/librknnmrt.so ~/rknn_infer/librknnmrt.so
+
+STEP 3: Compile
+  cd ~/rknn_infer
+  TOOLCHAIN=~/armv7-eabihf--uclibc--stable-2024.02-1
+  CC=$TOOLCHAIN/bin/arm-buildroot-linux-uclibcgnueabihf-gcc
+  
+  $CC -o rknn_infer rknn_infer.c \
+      -L. -lrknnmrt -I. \
+      -march=armv7-a -mfpu=neon -mfloat-abi=hard \
+      -Wl,-rpath,/oem/usr/lib \
+      -Wl,--allow-shlib-undefined \
+      -Wl,--unresolved-symbols=ignore-in-shared-libs
+  
+  echo "Compiled OK: $(ls -lh rknn_infer | awk '{print $5}')"
+
+STEP 4: Deploy to board
+  cp ~/rknn_infer/rknn_infer /mnt/c/flood_pkg/rknn_infer
+  
+  # PowerShell:
+  scp C:\flood_pkg\rknn_infer root@192.168.100.22:/userdata/rknn_infer
+  
+  # On board:
+  chmod +x /userdata/rknn_infer
+
+STEP 5: Test on board
+  LD_LIBRARY_PATH=/oem/usr/lib /userdata/rknn_infer \
+    /userdata/model/luckfox_final.rknn 50.0 50.0 0.0 0.0 2>&1
+  
+  Expected output:
+    init ret=0 ctx=XXXXXX
+    in:  fmt=3 type=2 ...
+    out: fmt=3 type=2 ...
+    run ret=0
+    output bytes: -90 0 0 0
+    0.133735        <-- flood probability (stdout only)
+
+================================================================================
+9. BOARD FIRST-TIME SETUP
+================================================================================
+
+STEP 1: Flash firmware (if not already done)
+  - Download latest firmware from Luckfox Google Drive
+  - Use SocToolKit to flash
+  - Choose: Luckfox_Pico_Plus firmware
+
+STEP 2: Connect board and find IP
+  - Connect via USB micro cable
+  - Board gets IP: 192.168.100.22
+  - Your PC gets IP: 192.168.100.100 (via USB-RNDIS)
+  
+  Test connection (PowerShell):
+    ping 192.168.100.22
+    ssh root@192.168.100.22  (no password)
+
+STEP 3: Configure USB network on board
+  # On board:
+  ip link set usb0 up
+  ip addr add 192.168.100.22/24 dev usb0
+  ip route add default via 192.168.100.1
+  echo "nameserver 8.8.8.8" > /etc/resolv.conf
+
+STEP 4: Verify internet access on board
+  ping 8.8.8.8    # should work if ICS is configured on Windows
+
+STEP 5: Install paho-mqtt
+  mkdir -p /userdata/packages
+  cd /tmp
+  
+  # Download paho-mqtt wheel (armv7l, Python 3.11)
+  # On your PC, download from: https://pypi.org/project/paho-mqtt/#files
+  # Get: paho_mqtt-1.6.1-py3-none-any.whl
+  # Then SCP to board:
+  # scp paho_mqtt-1.6.1-py3-none-any.whl root@192.168.100.22:/tmp/
+  
+  # On board:
+  cd /tmp
+  python3 -m pip install paho_mqtt-1.6.1-py3-none-any.whl --target=/userdata/packages
+  python3 -c "import sys; sys.path.insert(0,'/userdata/packages'); import paho.mqtt.client; print('paho OK')"
+
+================================================================================
+10. DEPLOY PYTHON CODE TO BOARD
+================================================================================
+
+STEP 1: Create directories on board
+  mkdir -p /userdata/flood
+  mkdir -p /userdata/model
+
+STEP 2: Copy Python files (PowerShell)
+  $files = @('config.py','hardware.py','inference.py','network.py','app.py')
+  foreach ($f in $files) {
+      scp "board\$f" root@192.168.100.22:/userdata/flood/$f
+  }
+  scp board\config.py root@192.168.100.22:/userdata/config.py
+  scp board\network.py root@192.168.100.22:/userdata/network.py
+
+STEP 3: Verify on board
+  ls /userdata/flood/
+  # Should show: app.py config.py hardware.py inference.py network.py
+
+================================================================================
+11. INSTALL paho-mqtt ON BOARD
+================================================================================
+
+The board uses uClibc and pip doesn't work normally. Use wheel installation.
+
+METHOD 1: Download on PC and SCP
+  # On PC (PowerShell):
+  pip download paho-mqtt==1.6.1 --no-deps -d C:\flood_pkg\wheels\
+  scp C:\flood_pkg\wheels\paho_mqtt-1.6.1-py3-none-any.whl root@192.168.100.22:/tmp/
+  
+  # On board:
+  python3 -m pip install /tmp/paho_mqtt-1.6.1-py3-none-any.whl \
+    --target=/userdata/packages --no-deps
+
+METHOD 2: Use board's Python pip directly (if internet works)
+  python3 -m pip install paho-mqtt==1.6.1 \
+    --target=/userdata/packages \
+    --index-url https://pypi.org/simple/ \
+    --no-deps
+
+Verify:
+  python3 -c "
+  import sys
+  sys.path.insert(0, '/userdata/packages')
+  import paho.mqtt.client as mqtt
+  print('paho-mqtt OK, version:', mqtt.__version__)
+  "
+
+================================================================================
+12. CONFIGURE USB NETWORK (Windows)
+================================================================================
+
+This gives the board internet access through your PC.
+
+STEP 1: Find your network adapters
+  - Open: Control Panel -> Network and Sharing Center -> Change adapter settings
+  - Note your WiFi/Ethernet adapter name (the one with internet)
+  - Note the USB RNDIS adapter (usually "Remote NDIS based Internet Sharing Device")
+
+STEP 2: Enable Internet Connection Sharing
+  - Right-click your WiFi/Ethernet adapter -> Properties -> Sharing tab
+  - Check: "Allow other network users to connect through this computer's Internet connection"
+  - Select the USB RNDIS adapter from the dropdown
+  - Click OK
+
+STEP 3: Set your PC's USB adapter IP
+  - Right-click USB RNDIS adapter -> Properties -> IPv4 -> Properties
+  - Set: IP 192.168.100.100, Subnet 255.255.255.0, Gateway 192.168.100.1
+
+STEP 4: Verify on board
+  ping 8.8.8.8   # should work
+
+TROUBLESHOOTING:
+  If board can't reach internet, restart the USB RNDIS adapter:
+    Disable -> Enable in Network Connections
+
+================================================================================
+13. RUN THE SYSTEM
+================================================================================
+
+STEP 1: Start MQTT broker on PC (PowerShell)
+  & "C:\Program Files\mosquitto\mosquitto.exe" -p 1884 -v
+
+STEP 2: Set time on board (run every boot)
+  # PowerShell:
+  $t = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+  ssh root@192.168.100.22 "date -s '$t'"
+
+STEP 3: Run app on board
+  PYTHONPATH=/userdata/flood:/userdata:/userdata/packages \
+    python3 /userdata/flood/app.py
+
+STEP 4: Expected output
+  [INFO][INFER] AI model active on NPU (test=0.1337)
+  +=========================================+
+  |  FLOOD DETECTION SYSTEM - PRE-FLIGHT    |
+  +=========================================+
+  | [V] periphery: OK
+  | [V] paho-mqtt: OK
+  | [V] model_file: OK
+  | US1: OK
+  | US2: OK
+  ...
+  | AI Mode:   AI_NPU
+  +=========================================+
+  [PUB][DATA] {"status": "SAFE", "flood_chance": 0.1302, ...}
+
+================================================================================
+14. TEST SIMULATION MODE
+================================================================================
+
+Simulation is triggered by BUTTONS, NOT by config file.
+
+Press BTN_FLOOD  (pin 12) -> Starts flood simulation
+  - Water level rises slowly
+  - Rain turns on
+  - Flow increases
+  - Eventually hits DANGER
+  - Then water recedes back to SAFE
+
+Press BTN_NORMAL (pin 14) -> Starts normal simulation
+  - Shows calm safe readings
+
+Press BTN_STOP   (pin 29) -> Stops simulation -> returns to LIVE
+
+NOTE: Simulation uses the AI model for inference, same as live mode.
+      Watch the terminal to see how many readings it takes to confirm DANGER.
+
+================================================================================
+15. ALERT SYSTEM SETUP (SMS + Gmail)
+================================================================================
+
+STEP 1: Gmail App Password
+  - Go to: https://myaccount.google.com/security
+  - Enable 2-Step Verification
+  - Go to: https://myaccount.google.com/apppasswords
+  - Create App Password for "Mail"
+  - Copy the 16-character password
+
+STEP 2: Fast2SMS Account (Indian SMS)
+  - Sign up at: https://www.fast2sms.com
+  - Go to Dev API section
+  - Copy your API key
+
+STEP 3: Configure alert_monitor.py
+  Edit laptop/alert_monitor.py:
+    GMAIL_USER     = "your_email@gmail.com"
+    GMAIL_PASSWORD = "xxxx xxxx xxxx xxxx"  # 16-char app password
+    ALERT_TO_EMAIL = "your_email@gmail.com"
+    FAST2SMS_API   = "YOUR_API_KEY"
+    ALERT_TO_PHONE = "9XXXXXXXXX"           # 10 digits, no +91
+
+STEP 4: Run on laptop
+  pip install paho-mqtt requests
+  python laptop/alert_monitor.py
+
+================================================================================
+16. AUTO-BOOT SETUP
+================================================================================
+
+STEP 1: Create start script on board
+  chmod +x /userdata/start_flood.sh
+
+STEP 2: Register boot service
+  chmod +x /etc/init.d/S99flood
+
+STEP 3: Test auto-boot
+  reboot
+  # After boot, check if running:
+  ps aux | grep app.py
+
+STEP 4: Check logs
+  tail -f /userdata/flood.log
+
+================================================================================
+17. KNOWN ISSUES AND FIXES (READ THIS!)
+================================================================================
+
+---------------------------------------------------------------------------
+ISSUE 1: rknn_inputs_set returns -5 (RKNN_ERR_CTX_INVALID)
+---------------------------------------------------------------------------
+SYMPTOM: 
+  E RKNN: rknn_inputs_set, context config invalid!
+  inputs_set ret=-5
+
+CAUSE:
+  NPU driver v0.9.2 on RV1103 has a bug. The standard high-level API
+  (rknn_inputs_set, rknn_outputs_get) is broken on this driver version.
+
+FIX:
+  Use the zero-copy API instead (rknn_set_io_mem + rknn_mem_sync).
+  The C binary (rknn_infer.c) implements this correctly.
+  DO NOT try to use rknn_inputs_set or rknn_outputs_get on this board.
+
+---------------------------------------------------------------------------
+ISSUE 2: rknn_outputs_get returns -5
+---------------------------------------------------------------------------
+Same root cause as Issue 1. Use the C binary instead.
+
+---------------------------------------------------------------------------
+ISSUE 3: RKNN toolkit 2.x model fails with "incompatible model version"
+---------------------------------------------------------------------------
+SYMPTOM:
+  E RKNN: incompatible model version: 6
+
+CAUSE:
+  The board has librknnmrt 1.6.0 which cannot load models compiled
+  with toolkit 2.x.
+
+FIX:
+  MUST use RKNN toolkit 1.6.0 to convert the model.
+  Use the virtual environment: source ~/rknn16/bin/activate
+  Then run convert_rknn.py.
+
+---------------------------------------------------------------------------
+ISSUE 4: ONNX model has external data file (.onnx.data)
+---------------------------------------------------------------------------
+SYMPTOM:
+  FileNotFoundError: flood_model_v3.onnx.data
+
+CAUSE:
+  PyTorch 2.x exports large models with separate weight files.
+
+FIX:
+  In Colab, merge the model:
+    import onnx
+    model = onnx.load('flood_model_v3.onnx', load_external_data=True)
+    onnx.save_model(model, 'merged.onnx', save_as_external_data=False)
+  Use merged.onnx for RKNN conversion.
+
+---------------------------------------------------------------------------
+ISSUE 5: ONNX exports with opset 18 instead of 11
+---------------------------------------------------------------------------
+SYMPTOM:
+  ONNX opset: 18
+  WARNING: Automatic version conversion failed
+
+CAUSE:
+  PyTorch 2.9+ defaults to opset 18 regardless of opset_version setting.
+
+FIX:
+  Add dynamo=False to torch.onnx.export():
+    torch.onnx.export(..., opset_version=11, dynamo=False, ...)
+  Also install onnxscript if needed: pip install onnxscript -q
+
+---------------------------------------------------------------------------
+ISSUE 6: Python AI inference always returns same value (stuck output)
+---------------------------------------------------------------------------
+SYMPTOM:
+  All predictions return same value (e.g., 0.4518) regardless of input.
+
+CAUSE:
+  Python ctypes has alignment/offset issues when calling the RKNN library
+  directly. Input data is not being written to the correct memory location.
+
+FIX:
+  Use the C binary (rknn_infer) via subprocess instead of calling
+  librknnmrt.so directly from Python.
+  inference.py uses subprocess.run() to call rknn_infer.
+
+---------------------------------------------------------------------------
+ISSUE 7: Board filesystem is read-only
+---------------------------------------------------------------------------
+SYMPTOM:
+  touch: /oem/test: Read-only file system
+
+CAUSE:
+  /oem and root filesystem are mounted read-only by design.
+
+FIX:
+  All writable locations:
+    /userdata  - use this for all your files
+    /tmp       - temporary files (lost on reboot)
+  
+  You CANNOT write to: /oem, /mnt/sdcard, /
+
+---------------------------------------------------------------------------
+ISSUE 8: Rain sensor shows YES when not raining
+---------------------------------------------------------------------------
+SYMPTOM:
+  rain_detected: true when dry
+
+CAUSE:
+  RAIN_ACTIVE_LEVEL is inverted. Different sensor modules use different
+  logic levels (some HIGH = raining, some LOW = raining).
+
+FIX:
+  In config.py, toggle:
+    RAIN_ACTIVE_LEVEL = False   # if True causes incorrect reading
+    RAIN_ACTIVE_LEVEL = True    # if False causes incorrect reading
+  
+  Test with:
+    python3 -c "
+    from periphery import GPIO
+    import time, config as cfg
+    r = GPIO(cfg.RAIN_PIN, 'in')
+    for i in range(10):
+        print('raw:', r.read(), 'raining:', r.read()==cfg.RAIN_ACTIVE_LEVEL)
+        time.sleep(0.5)
+    r.close()
+    "
+
+---------------------------------------------------------------------------
+ISSUE 9: GPIO bias parameter not supported
+---------------------------------------------------------------------------
+SYMPTOM:
+  TypeError: SysfsGPIO.__new__() got an unexpected keyword argument 'bias'
+
+CAUSE:
+  Luckfox uses an older version of python-periphery that doesn't support
+  the bias parameter.
+
+FIX:
+  hardware.py handles this with try/except:
+    try:
+        return GPIO(pin, direction, bias=bias)
+    except:
+        return GPIO(pin, direction)
+
+---------------------------------------------------------------------------
+ISSUE 10: Board crashes with "Bus error"
+---------------------------------------------------------------------------
+SYMPTOM:
+  Bus error (core dumped)
+  -sh: python3: Input/output error
+
+CAUSE:
+  Accessing protected memory (/dev/mem NPU SRAM) or GPIO file descriptor
+  not properly closed before exit.
+
+FIX:
+  Always close GPIO objects with try/except in finally block.
+  If board crashes: reboot it via SSH:
+    ssh root@192.168.100.22 "reboot"
+  Then wait 10 seconds and reconnect.
+
+---------------------------------------------------------------------------
+ISSUE 11: Timestamp shows 1970-01-01
+---------------------------------------------------------------------------
+SYMPTOM:
+  "timestamp": "1970-01-01T00:33:09"
+
+CAUSE:
+  Board has no RTC (real-time clock). Time resets to epoch on every boot.
+  NTP sync may fail if internet isn't working yet.
+
+FIX:
+  Set time manually from PC every boot (PowerShell):
+    $t = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    ssh root@192.168.100.22 "date -s '$t'"
+  
+  Or add to start_flood.sh:
+    ntpd -n -q -p time.cloudflare.com 2>/dev/null || true
+
+---------------------------------------------------------------------------
+ISSUE 12: MQTT broker unreachable
+---------------------------------------------------------------------------
+SYMPTOM:
+  [WARN][NET] MQTT broker unreachable
+
+CAUSE:
+  Mosquitto not running on PC, wrong port, or firewall blocking.
+
+FIX:
+  1. Start mosquitto: & "C:\Program Files\mosquitto\mosquitto.exe" -p 1884 -v
+  2. Check Windows Firewall: allow port 1884 inbound
+  3. Verify broker IP in config.py: MQTT_BROKER = "192.168.100.1"
+     (192.168.100.1 is the PC's IP from board's perspective)
+
+---------------------------------------------------------------------------
+ISSUE 13: paho-mqtt ImportError on board
+---------------------------------------------------------------------------
+SYMPTOM:
+  ModuleNotFoundError: No module named 'paho'
+
+CAUSE:
+  paho-mqtt installed to wrong location or PYTHONPATH not set.
+
+FIX:
+  Always run with full PYTHONPATH:
+    PYTHONPATH=/userdata/flood:/userdata:/userdata/packages python3 app.py
+  
+  Reinstall:
+    python3 -m pip install paho-mqtt==1.6.1 \
+      --target=/userdata/packages --no-deps
+
+---------------------------------------------------------------------------
+ISSUE 14: RKNN toolkit install fails - "not a supported wheel"
+---------------------------------------------------------------------------
+SYMPTOM:
+  ERROR: rknn_toolkit2-1.6.0...-cp311-cp311... not supported on this platform
+
+CAUSE:
+  Python version mismatch. The wheel is cp311 (Python 3.11).
+  If you have Python 3.12, you need the cp312 wheel.
+
+FIX:
+  For Python 3.12, use 2.3.2 toolkit:
+    git checkout master
+    pip install rknn_toolkit2-2.3.2-cp312-cp312-...whl
+  
+  BUT: 2.3.2 models don't work on the board's 1.6.0 runtime.
+  MUST install Python 3.11:
+    add-apt-repository ppa:deadsnakes/ppa -y
+    apt install python3.11 python3.11-venv -y
+    python3.11 -m venv rknn16
+    source ~/rknn16/bin/activate
+
+---------------------------------------------------------------------------
+ISSUE 15: libdl.so.2 not found when using newer librknnrt.so
+---------------------------------------------------------------------------
+SYMPTOM:
+  /userdata/rknn_infer: can't load library 'libdl.so.2'
+
+CAUSE:
+  librknnrt.so v2.3.2 is built for glibc. Board has uClibc.
+  uClibc doesn't have libdl.so.2.
+
+FIX:
+  CANNOT use librknnrt.so v2.3.2 on this board.
+  Must use librknnmrt.so v1.6.0 (already on board at /oem/usr/lib/).
+  Must use toolkit 1.6.0 for model conversion.
+
+---------------------------------------------------------------------------
+ISSUE 16: Model output is always 0 from zero-copy API
+---------------------------------------------------------------------------
+SYMPTOM:
+  output bytes: 0 0 0 0
+  result: -0.2904
+
+CAUSE:
+  rknn_mem_sync not called, or called with wrong direction.
+  Or set_io_mem called after inputs_set corrupts context.
+
+FIX:
+  Always use ONLY set_io_mem (not inputs_set).
+  Always call mem_sync in correct order:
+    rknn_mem_sync(ctx, in_mem,  RKNN_MEMORY_SYNC_TO_DEVICE);   // before run
+    rknn_run(ctx, NULL);
+    rknn_mem_sync(ctx, out_mem, RKNN_MEMORY_SYNC_FROM_DEVICE); // after run
+
+---------------------------------------------------------------------------
+ISSUE 17: BTN_STOP always reads False (low) even when not pressed
+---------------------------------------------------------------------------
+SYMPTOM:
+  GPIO97 = False (idle) always, never reads True
+
+CAUSE:
+  Pin floating. If connected directly to GND without button, reads False.
+  If not connected at all, reads False.
+
+FIX:
+  Wire BTN_STOP between GPIO 97 (pin 29) and 3.3V (pin 1).
+  When button pressed -> GPIO reads True (HIGH).
+  No resistor needed.
+  Configure as active HIGH in hardware.py.
+
+---------------------------------------------------------------------------
+ISSUE 18: Sensor readings vary automatically (simulation mode stuck on)
+---------------------------------------------------------------------------
+SYMPTOM:
+  US1 = 65.6 cm, 72.3 cm, 58.1 cm (random values, not real)
+
+CAUSE:
+  SIMULATION_MODE = True in config.py.
+
+FIX:
+  grep "SIMULATION_MODE" /userdata/config.py /userdata/flood/config.py
+  sed -i 's/SIMULATION_MODE    = True/SIMULATION_MODE    = False/' /userdata/config.py
+  sed -i 's/SIMULATION_MODE    = True/SIMULATION_MODE    = False/' /userdata/flood/config.py
+
+---------------------------------------------------------------------------
+ISSUE 19: "No module named 'pkg_resources'" when importing RKNN
+---------------------------------------------------------------------------
+SYMPTOM:
+  ModuleNotFoundError: No module named 'pkg_resources'
+
+CAUSE:
+  setuptools >= 72 removed pkg_resources from default install.
+
+FIX:
+  pip install "setuptools<72"
+  python3 -c "import pkg_resources; print('OK')"
+
+---------------------------------------------------------------------------
+ISSUE 20: LFS files download as 14-byte text files
+---------------------------------------------------------------------------
+SYMPTOM:
+  Downloaded .so or .whl file is 14 bytes, ASCII text
+  Content: "version https://git-lfs.github.com/spec/..."
+
+CAUSE:
+  GitHub LFS stores large files differently. curl/wget gets the pointer.
+
+FIX:
+  Use git with sparse checkout instead of direct download:
+    git clone --filter=blob:none --sparse <repo> <dir>
+    cd <dir>
+    git sparse-checkout set <path>
+    git checkout
+  This downloads the actual file content.
+
+================================================================================
+18. QUICK REFERENCE COMMANDS
+================================================================================
+
+BOARD COMMANDS:
+  # SSH into board
+  ssh root@192.168.100.22
+
+  # Run app
+  PYTHONPATH=/userdata/flood:/userdata:/userdata/packages python3 /userdata/flood/app.py
+
+  # Check NPU driver
+  dmesg | grep RKNPU
+  cat /proc/modules | grep npu
+
+  # Test AI model directly
+  LD_LIBRARY_PATH=/oem/usr/lib /userdata/rknn_infer /userdata/model/luckfox_final.rknn 50.0 50.0 0.0 0.0
+
+  # Check config
+  grep "SIMULATION_MODE\|RAIN_ACTIVE" /userdata/config.py
+
+  # Set time
+  date -s "2026-03-22 10:00:00"
+
+  # Reboot
+  reboot
+
+WSL COMMANDS:
+  # Activate RKNN environment
+  source ~/rknn16/bin/activate
+
+  # Convert model
+  python3 model/convert_rknn.py --input flood_model_v3.onnx --output flood_final.rknn
+
+  # Build C binary
+  bash model/build_rknn_infer.sh
+
+  # Copy file to board (via Windows)
+  cp file.rknn /mnt/c/flood_pkg/
+  # Then in PowerShell: scp C:\flood_pkg\file.rknn root@192.168.100.22:/userdata/
+
+POWERSHELL COMMANDS:
+  # SSH to board
+  ssh root@192.168.100.22
+
+  # Copy file to board
+  scp C:\flood_pkg\flood_final.rknn root@192.168.100.22:/userdata/model/luckfox_final.rknn
+
+  # Set board time
+  $t = Get-Date -Format "yyyy-MM-dd HH:mm:ss"; ssh root@192.168.100.22 "date -s '$t'"
+
+  # Start MQTT broker
+  & "C:\Program Files\mosquitto\mosquitto.exe" -p 1884 -v
+
+  # Open WSL as root
+  wsl -u root
+
+================================================================================
+HARDWARE VERSIONS THIS GUIDE IS TESTED WITH:
+  Board:      Luckfox Pico Plus
+  NPU Driver: v0.9.2
+  librknnmrt: v1.6.0 (2024-01-17)
+  Kernel:     5.10.160 (May 2025)
+  Python:     3.11.6 (on board)
+  RKNN:       toolkit 1.6.0, runtime 1.6.0
+  Mosquitto:  2.0.x
+
+CONTACT / ISSUES:
+  Post issues on the GitHub repo.
+  For NPU-specific issues, also post on: https://forum.luckfox.com
+================================================================================
