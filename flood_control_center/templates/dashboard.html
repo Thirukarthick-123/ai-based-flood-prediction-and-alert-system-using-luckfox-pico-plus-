@@ -1,0 +1,650 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flood Control Center — Dashboard</title>
+  <meta name="description" content="Real-time AI Flood Prediction System dashboard">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+
+<body>
+  <div class="container">
+
+    <!-- Header -->
+    <header class="header">
+      <h1>🌊 Flood Prediction — Control Center</h1>
+      <p>Luckfox Pico Plus &bull; Real-Time Sensor Monitor</p>
+      <div class="header-meta">
+        <div class="uptime-badge" id="uptimeBadge">
+          ⏱️ <span id="uptimeText">00:00:00</span>
+        </div>
+        <div class="badge-tag ai-badge" id="aiBadge" style="display: none;">AI NPU</div>
+        <div class="badge-tag sim-badge" id="simBadge" style="display: none;">SIMULATION MODE</div>
+        <div class="conn-badge" id="connBadge">
+          <span class="conn-dot"></span>
+          <span id="connText">Connecting…</span>
+        </div>
+        <div class="user-badge">
+          <span>👤 {{ username }}</span>
+          <span class="role-tag role-{{ role }}">{{ role }}</span>
+          <a href="/logout" class="logout-link">Logout</a>
+        </div>
+      </div>
+    </header>
+
+    <!-- Status Banner -->
+    <div class="status-banner ok" id="statusBanner">
+      <span class="status-icon" id="statusIcon">✅</span>
+      <span id="statusText">WAITING FOR DATA</span>
+    </div>
+
+    <!-- ── Flood Chance Gauge ── -->
+    <div class="flood-gauge-section">
+      <div class="gauge-card">
+        <div class="gauge-header">
+          <span class="gauge-label">🔮 Flood Probability</span>
+          <span class="risk-badge" id="riskBadge">SAFE</span>
+        </div>
+        <div class="gauge-bar-wrap">
+          <div class="gauge-bar" id="gaugeBar" style="width: 0%;">
+            <span class="gauge-pct" id="gaugePct">0%</span>
+          </div>
+        </div>
+        <div class="gauge-scale">
+          <span class="scale-label safe">SAFE</span>
+          <span class="scale-label warning">WARNING</span>
+          <span class="scale-label danger">DANGER</span>
+        </div>
+        
+        <!-- New confirmation indicator -->
+        <div id="confirm-indicator" style="display: none; margin-top: 14px; padding: 10px 14px; background: rgba(245, 158, 11, 0.1); border-left: 3px solid var(--accent-amber); border-radius: 4px;">
+          <div style="display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--accent-amber); font-weight: 600; margin-bottom: 6px;">
+            <span id="confirm-text">Confirming DANGER</span>
+            <span id="confirm-ratio">0/3</span>
+          </div>
+          <div style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden;">
+            <div id="confirm-bar" style="height: 100%; width: 0%; background: var(--accent-amber); transition: width 0.3s; border-radius: 3px;"></div>
+          </div>
+        </div>
+        
+      </div>
+    </div>
+
+    <!-- Sensor Cards -->
+    <div class="sensor-grid">
+
+      <div class="sensor-card ultrasonic1">
+        <div class="card-label"><span class="card-icon">📡</span> Ultrasonic 1</div>
+        <div><span class="card-value" id="valD1">--</span><span class="card-unit" id="unitD1">cm</span></div>
+      </div>
+
+      <div class="sensor-card ultrasonic2">
+        <div class="card-label"><span class="card-icon">📡</span> Ultrasonic 2</div>
+        <div><span class="card-value" id="valD2">--</span><span class="card-unit" id="unitD2">cm</span></div>
+      </div>
+
+      <div class="sensor-card rain">
+        <div class="card-label"><span class="card-icon">🌧️</span> Rain Sensor</div>
+        <div><span class="card-value" id="valRain">--</span></div>
+      </div>
+
+      <div class="sensor-card flow">
+        <div class="card-label"><span class="card-icon">💧</span> Flow Meter</div>
+        <div><span class="card-value" id="valFlow">--</span><span class="card-unit">LPM</span></div>
+      </div>
+
+    </div>
+
+    <!-- Last updated -->
+    <div class="timestamp-row">
+      Last reading: <span id="tsValue">—</span>
+    </div>
+
+    <!-- ── Flood Chance Chart ── -->
+    <div class="chart-section">
+      <div class="chart-card">
+        <div class="chart-header" style="display: flex; justify-content: space-between; margin-bottom: 1rem; align-items: center;">
+            <div class="chart-title" style="margin-bottom: 0;">📊 Flood Chance History</div>
+            <button class="btn-export" onclick="exportData()">💾 Export CSV</button>
+        </div>
+        <div class="chart-container">
+          <canvas id="floodChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Alert Log ── -->
+    <div class="alert-section">
+      <div class="alert-card">
+        <div class="alert-title">🔔 Alert Log <span class="alert-count" id="alertCount">0</span></div>
+        <div class="alert-list" id="alertList">
+          <div class="alert-empty">No alerts yet</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Control Panel -->
+    <div class="control-panel" style="margin-bottom: 1.8rem;">
+      <div class="control-title">⚙️ Board Control — pico/control</div>
+      <div class="control-buttons">
+        <button class="btn btn-stop" id="btnStop" onclick="sendCommand('STOP')">
+          ⛔ Stop System
+        </button>
+        <button class="btn btn-reset" id="btnReset" onclick="sendCommand('RESET')">
+          🔄 Reset System
+        </button>
+      </div>
+    </div>
+
+    <!-- ── Settings Panel ── -->
+    <div class="settings-section">
+      <div class="settings-card">
+        <div class="settings-title">⚙️ Alert Settings</div>
+        <form class="settings-form" id="settingsForm">
+          <div style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 1rem; border-left: 3px solid var(--accent-blue); padding-left: 10px; line-height: 1.4;">
+            ℹ️ Telegram Bot Token and Chat ID are now securely configured via the <code>.env</code> file on the server.
+          </div>
+          <div class="settings-actions">
+            <label class="toggle-switch">
+              <input type="checkbox" id="set-enable-alerts">
+              <span class="toggle-slider"></span>
+              <span class="toggle-label">Enable Remote Alerts</span>
+            </label>
+            <div style="display: flex; gap: 10px;">
+              <button type="button" class="btn btn-primary" onclick="testAlert()" style="padding: 0.5rem 1rem;">Test Alert</button>
+              <button type="submit" class="btn btn-primary" style="padding: 0.5rem 1rem; background: linear-gradient(135deg, #10b981, #059669);">Save Settings</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Toast -->
+  <div class="toast" id="toast"></div>
+
+  <!-- Chart.js + Socket.IO -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script>
+    // ─── Elements ────────────────────────────────────────────────
+    const statusBanner = document.getElementById('statusBanner');
+    const statusIcon = document.getElementById('statusIcon');
+    const statusText = document.getElementById('statusText');
+    const valD1 = document.getElementById('valD1');
+    const valD2 = document.getElementById('valD2');
+    const valRain = document.getElementById('valRain');
+    const valFlow = document.getElementById('valFlow');
+    const tsValue = document.getElementById('tsValue');
+    const connBadge = document.getElementById('connBadge');
+    const connText = document.getElementById('connText');
+    const toast = document.getElementById('toast');
+    const gaugeBar = document.getElementById('gaugeBar');
+    const gaugePct = document.getElementById('gaugePct');
+    const riskBadge = document.getElementById('riskBadge');
+    const alertList = document.getElementById('alertList');
+    const alertCount = document.getElementById('alertCount');
+    const uptimeText = document.getElementById('uptimeText');
+    const aiBadge = document.getElementById('aiBadge');
+    const simBadge = document.getElementById('simBadge');
+    const unitD1 = document.getElementById('unitD1');
+    const unitD2 = document.getElementById('unitD2');
+
+    let totalAlerts = 0;
+
+    // ─── Request browser notification permission ─────────────────
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
+
+    // ─── Chart.js setup ──────────────────────────────────────────
+    const ctx = document.getElementById('floodChart').getContext('2d');
+
+    const gradient = ctx.createLinearGradient(0, 0, 0, 300);
+    gradient.addColorStop(0, 'rgba(59, 130, 246, 0.3)');
+    gradient.addColorStop(0.5, 'rgba(245, 158, 11, 0.15)');
+    gradient.addColorStop(1, 'rgba(239, 68, 68, 0.05)');
+
+    const floodChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [{
+          label: 'Flood Chance %',
+          data: [],
+          borderColor: '#3b82f6',
+          backgroundColor: gradient,
+          borderWidth: 2.5,
+          pointRadius: 3,
+          pointBackgroundColor: '#3b82f6',
+          pointHoverRadius: 6,
+          pointHoverBackgroundColor: '#f59e0b',
+          fill: true,
+          tension: 0.35,
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 400 },
+        scales: {
+          x: {
+            ticks: { color: '#64748b', font: { size: 10 }, maxRotation: 45 },
+            grid: { color: 'rgba(100,116,139,0.1)' },
+          },
+          y: {
+            min: 0, max: 100,
+            ticks: {
+              color: '#64748b',
+              callback: v => v + '%',
+              stepSize: 20,
+            },
+            grid: { color: 'rgba(100,116,139,0.1)' },
+          }
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#1e293b',
+            titleColor: '#f1f5f9',
+            bodyColor: '#94a3b8',
+            borderColor: '#334155',
+            borderWidth: 1,
+            callbacks: { label: c => `Flood Chance: ${c.parsed.y}%` },
+          },
+          // Threshold line annotation drawn manually
+        }
+      }
+    });
+
+    // Draw background zones and threshold lines
+    const thresholdPlugin = {
+      id: 'thresholdLine',
+      beforeDraw(chart) {
+        const ctx = chart.ctx;
+        const chartArea = chart.chartArea;
+        const yAxis = chart.scales.y;
+
+        // Draw background zones
+        const y75 = yAxis.getPixelForValue(75);
+        const y40 = yAxis.getPixelForValue(40);
+        const y0 = yAxis.getPixelForValue(0);
+        const y100 = yAxis.getPixelForValue(100);
+
+        ctx.save();
+        // Red zone (75-100)
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.05)';
+        ctx.fillRect(chartArea.left, y100, chartArea.width, y75 - y100);
+        // Orange zone (40-75)
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.05)';
+        ctx.fillRect(chartArea.left, y75, chartArea.width, y40 - y75);
+        // Green zone (0-40)
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.03)';
+        ctx.fillRect(chartArea.left, y40, chartArea.width, y0 - y40);
+        
+        ctx.restore();
+      },
+      afterDraw(chart) {
+        const yAxis = chart.scales.y;
+        const ctx = chart.ctx;
+        ctx.save();
+        
+        // Function to draw line
+        function drawLine(val, color, text) {
+            const y = yAxis.getPixelForValue(val);
+            ctx.beginPath();
+            ctx.setLineDash([6, 4]);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.5;
+            ctx.moveTo(chart.chartArea.left, y);
+            ctx.lineTo(chart.chartArea.right, y);
+            ctx.stroke();
+            ctx.font = '11px Inter, sans-serif';
+            ctx.fillStyle = color;
+            ctx.fillText(text, chart.chartArea.left + 6, y - 6);
+        }
+
+        drawLine(75, 'rgba(239, 68, 68, 0.7)', 'DANGER 75%');
+        drawLine(40, 'rgba(245, 158, 11, 0.7)', 'WARNING 40%');
+
+        ctx.restore();
+      }
+    };
+    floodChart.config.plugins = [thresholdPlugin];
+
+    // Load initial chart history
+    fetch('/api/chart-history')
+      .then(r => r.json())
+      .then(history => {
+        history.forEach(h => {
+          const timeLabel = h.timestamp.split(' ')[1] || h.timestamp;
+          floodChart.data.labels.push(timeLabel);
+          floodChart.data.datasets[0].data.push(h.flood_chance);
+        });
+        floodChart.update('none');
+      })
+      .catch(() => { });
+
+    // ─── Socket.IO connection ────────────────────────────────────
+    const socket = io();
+
+    socket.on('connect', () => {
+      connBadge.classList.add('connected');
+      connText.textContent = 'Connected';
+      fetch('/api/latest')
+        .then(r => r.json())
+        .then(d => { if (d.status !== '---') updateDashboard(d); })
+        .catch(() => { });
+    });
+
+    socket.on('disconnect', () => {
+      connBadge.classList.remove('connected');
+      connText.textContent = 'Disconnected';
+    });
+
+    socket.on('sensor_update', data => updateDashboard(data));
+    socket.on('status_change', data => handleStatusChange(data));
+
+    // Load settings from server
+    fetch('/api/settings')
+      .then(r => r.json())
+      .then(d => {
+        document.getElementById('set-enable-alerts').checked = d.enabled || false;
+      });
+
+    // ─── Update dashboard ────────────────────────────────────────
+    
+    // Audio Context for beep
+    let audioCtx = null;
+    let beepInterval = null;
+
+    function playBeep() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.15);
+    }
+
+    function updateBeep(status) {
+      if (status === 'DANGER' || status === 'EMERGENCY') {
+        if (!beepInterval) {
+            playBeep(); // initial
+            beepInterval = setInterval(playBeep, 1000);
+        }
+      } else {
+        if (beepInterval) {
+            clearInterval(beepInterval);
+            beepInterval = null;
+        }
+      }
+    }
+
+    function flashElement(el) {
+      el.classList.remove('flash');
+      void el.offsetWidth;
+      el.classList.add('flash');
+    }
+
+    function updateDashboard(data) {
+      // Status banner
+      const isEmergency = data.status === 'EMERGENCY' || data.status === 'DANGER';
+      statusBanner.className = 'status-banner ' + (isEmergency ? 'emergency' : 'ok');
+      statusIcon.textContent = isEmergency ? '🚨' : '✅';
+      statusText.textContent = data.status;
+
+      updateBeep(data.status);
+
+      // Badges
+      if (data.system_uptime !== undefined) {
+          const h = Math.floor(data.system_uptime / 3600);
+          const m = Math.floor((data.system_uptime % 3600) / 60);
+          const s = data.system_uptime % 60;
+          uptimeText.textContent = `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+      }
+      
+      if (data.inference_mode === 'ai_npu') {
+          aiBadge.textContent = 'AI NPU';
+          aiBadge.className = 'badge-tag ai-badge';
+          aiBadge.style.display = 'inline-flex';
+      } else if (data.inference_mode === 'rule_based') {
+          aiBadge.textContent = 'RULE BASED';
+          aiBadge.className = 'badge-tag rule-badge';
+          aiBadge.style.display = 'inline-flex';
+      } else {
+          aiBadge.style.display = 'none';
+      }
+
+      simBadge.style.display = data.simulation ? 'inline-flex' : 'none';
+
+      // Sensor values
+      if (parseFloat(data.d1) === -1.0) {
+        valD1.innerHTML = '<span style="color:var(--accent-red); font-size:1.4rem;">OFFLINE</span>';
+        unitD1.style.display = 'none';
+      } else {
+        valD1.textContent = parseFloat(data.d1).toFixed(1);
+        unitD1.style.display = 'inline';
+      }
+
+      if (parseFloat(data.d2) === -1.0) {
+        valD2.innerHTML = '<span style="color:var(--accent-red); font-size:1.4rem;">OFFLINE</span>';
+        unitD2.style.display = 'none';
+      } else {
+        valD2.textContent = parseFloat(data.d2).toFixed(1);
+        unitD2.style.display = 'inline';
+      }
+      valFlow.textContent = parseFloat(data.flow).toFixed(1);
+
+      // Rain state
+      const raining = data.rain === true || data.rain === 'true' || data.rain === 1;
+      valRain.textContent = raining ? 'YES' : 'NO';
+      valRain.className = 'card-value ' + (raining ? 'rain-yes' : 'rain-no');
+
+      // Timestamp
+      tsValue.textContent = data.timestamp || new Date().toLocaleTimeString();
+
+      // Flood chance gauge
+      let chance = parseFloat(data.flood_chance) || 0;
+      chance = chance * 100; // Scale 0-1 to 0-100%
+      if (chance > 100) chance = 100;
+      
+      const raw_risk = data.status || 'SAFE';
+      const risk = (raw_risk === 'EMERGENCY') ? 'DANGER' : raw_risk;
+      gaugeBar.style.width = chance + '%';
+      gaugePct.textContent = chance.toFixed(1) + '%';
+
+      // Gauge colour
+      gaugeBar.className = 'gauge-bar gauge-' + risk.toLowerCase();
+      riskBadge.textContent = risk;
+      riskBadge.className = 'risk-badge risk-' + risk.toLowerCase();
+
+      // Confirmation Indicator
+      const confirmContainer = document.getElementById('confirm-indicator');
+      const confirmText = document.getElementById('confirm-text');
+      const confirmRatio = document.getElementById('confirm-ratio');
+      const confirmBar = document.getElementById('confirm-bar');
+      
+      const candidate = data.candidate_status;
+      if (candidate && candidate !== data.status && (candidate === 'DANGER' || candidate === 'WARNING')) {
+         confirmContainer.style.display = 'block';
+         const count = data.candidate_count || 0;
+         const needed = data.confirm_needed || 3;
+         confirmText.textContent = `Confirming ${candidate}`;
+         confirmRatio.textContent = `${count}/${needed} readings`;
+         const pct = needed > 0 ? (count / needed) * 100 : 0;
+         confirmBar.style.width = Math.min(pct, 100) + '%';
+         
+         const isDanger = (candidate === 'DANGER' || candidate === 'EMERGENCY');
+         confirmContainer.style.background = isDanger ? 'rgba(239, 68, 68, 0.1)' : 'rgba(245, 158, 11, 0.1)';
+         confirmContainer.style.borderLeftColor = isDanger ? 'var(--accent-red)' : 'var(--accent-amber)';
+         confirmText.style.color = isDanger ? 'var(--accent-red)' : 'var(--accent-amber)';
+         confirmBar.style.background = isDanger ? 'var(--accent-red)' : 'var(--accent-amber)';
+      } else {
+         if(confirmContainer) confirmContainer.style.display = 'none';
+      }
+
+      // Update chart
+      const timeLabel = (data.timestamp || '').split(' ')[1] || new Date().toLocaleTimeString();
+      floodChart.data.labels.push(timeLabel);
+      floodChart.data.datasets[0].data.push(chance);
+      // Keep max 100 points
+      if (floodChart.data.labels.length > 100) {
+        floodChart.data.labels.shift();
+        floodChart.data.datasets[0].data.shift();
+      }
+      floodChart.update('none');
+
+      // Flash animations
+      [valD1, valD2, valRain, valFlow].forEach(flashElement);
+    }
+
+    function classifyRisk(c) {
+      if (c >= 75) return 'DANGER';
+      if (c >= 40) return 'WARNING';
+      return 'SAFE';
+    }
+
+    // ─── Handle status change alert ──────────────────────────────
+    function handleStatusChange(data) {
+      totalAlerts++;
+      alertCount.textContent = totalAlerts;
+
+      const emptyMsg = alertList.querySelector('.alert-empty');
+      if (emptyMsg) emptyMsg.remove();
+
+      let stateClass = 'alert-safe';
+      if (data.new_status === 'WARNING') stateClass = 'alert-warning';
+      if (data.new_status === 'DANGER' || data.new_status === 'EMERGENCY') stateClass = 'alert-danger';
+
+      const item = document.createElement('div');
+      item.className = 'alert-item ' + stateClass;
+      item.innerHTML = `
+        <span class="alert-time">${data.timestamp}</span>
+        <span class="alert-msg">Status Changed: <span style="opacity:0.6">${data.old_status}</span> ➜ <b>${data.new_status}</b></span>
+        <span class="alert-pct"></span>
+      `;
+      alertList.prepend(item);
+
+      while (alertList.children.length > 20) {
+        alertList.removeChild(alertList.lastChild);
+      }
+
+      if (data.new_status === 'DANGER' || data.new_status === 'EMERGENCY') {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification('🌊 Flood Alert!', {
+            body: `Status changed to ${data.new_status}!`,
+            icon: '🌊',
+            tag: 'flood-alert',
+            renotify: true,
+          });
+        }
+        showToast('🚨 DANGER: Status changed to ' + data.new_status, 'error');
+      } else {
+        showToast('ℹ️ Status changed to ' + data.new_status, 'success');
+      }
+    }
+
+    // ─── Settings Panel Submit ───────────────────────────────────
+    document.getElementById('settingsForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const payload = {
+        enabled: document.getElementById('set-enable-alerts').checked
+      };
+      
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) showToast('✅ Settings saved!', 'success');
+        else showToast('❌ Failed to save settings', 'error');
+      } catch (err) {
+        showToast('❌ Network error', 'error');
+      }
+      
+      // Request audio context activation on user interaction
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    });
+
+    async function testAlert() {
+      try {
+        const res = await fetch('/api/test_alert', { method: 'POST' });
+        if (res.ok) showToast('✅ Test alert sent!', 'success');
+        else showToast('❌ Failed to send alert', 'error');
+      } catch (err) {
+        showToast('❌ Network error', 'error');
+      }
+    }
+
+    // ─── Export Data ─────────────────────────────────────────────
+    async function exportData() {
+      try {
+        const res = await fetch('/api/chart-history');
+        const data = await res.json();
+        
+        let csv = 'timestamp,flood_chance_percent,risk_level\n';
+        data.forEach(row => {
+            csv += `${row.timestamp},${row.flood_chance},${row.risk_level}\n`;
+        });
+        
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `flood_history_${new Date().toISOString().replace(/[:.]/g, '-')}.csv`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        showToast('❌ Failed to export data', 'error');
+      }
+    }
+
+    // ─── Send control command ────────────────────────────────────
+    async function sendCommand(cmd) {
+      const btnStop = document.getElementById('btnStop');
+      const btnReset = document.getElementById('btnReset');
+      btnStop.disabled = btnReset.disabled = true;
+
+      try {
+        const res = await fetch('/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ command: cmd }),
+        });
+        const body = await res.json();
+
+        if (res.ok) {
+          showToast(`✅ Sent "${cmd}" to pico/control`, 'success');
+        } else {
+          showToast(`❌ ${body.error || 'Failed'}`, 'error');
+        }
+      } catch (err) {
+        showToast('❌ Network error', 'error');
+      } finally {
+        setTimeout(() => { btnStop.disabled = btnReset.disabled = false; }, 800);
+      }
+    }
+
+    // ─── Toast helper ────────────────────────────────────────────
+    function showToast(msg, type) {
+      toast.textContent = msg;
+      toast.className = 'toast ' + type + ' show';
+      setTimeout(() => { toast.classList.remove('show'); }, 3000);
+    }
+  </script>
+</body>
+
+</html>

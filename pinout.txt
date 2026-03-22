@@ -1,0 +1,16 @@
+Signal          | GPIO# | Board Pin     | Wire Color (suggested) | Notes
+----------------|-------|---------------|------------------------|---------------------------------------
+US1_TRIG        | 55    | Pin 4         | Yellow                 | Direct 3.3V
+US1_ECHO        | 54    | Pin 5         | Green                  | LLC 5V->3.3V required
+US2_TRIG        | 50    | Pin 15        | Yellow                 | Direct 3.3V
+US2_ECHO        | 51    | Pin 16        | Green                  | LLC 5V->3.3V required
+RAIN_PIN        | 52    | Pin 7         | Blue                   | Direct 3.3V, pull_down
+FLOW_PIN        | 56    | Pin 19        | Purple                 | LLC 5V->3.3V required
+BTN_FLOOD       | 48    | Pin 12        | Orange                 | pull_down, active HIGH
+BTN_NORMAL      | 49    | Pin 14        | White                  | pull_down, active HIGH
+BTN_STOP        | 97    | Pin 29        | Red                    | pull_up, active LOW — SIMULATION ONLY
+LED_INTERNET    | 101   | Pin 24        | Green                  | 330Ω resistor to GND
+LED_MQTT        | 100   | Pin 25        | Blue                   | 330Ω resistor to GND
+BUZZER_PIN      | 53    | Pin 6         | Red                    | Active buzzer, direct
+VCC 3.3V        | —     | Pin 1 or 17   | Red                    | Power for sensors
+GND             | —     | Pin 3, 9, 20  | Black                  | Common ground

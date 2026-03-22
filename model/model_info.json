@@ -1,0 +1,31 @@
+{
+  "model_name": "FloodDetectionModel",
+  "version": "2.0",
+  "total_parameters": 78081,
+  "input_features": [
+    "water_level_1_cm",
+    "water_level_2_cm",
+    "rain_detected",
+    "flow_rate_lpm"
+  ],
+  "output": "flood_probability_0_to_1",
+  "architecture": "MLP with BatchNorm and Dropout",
+  "layers": "4\u2192128\u2192256\u2192128\u219264\u219232\u21921",
+  "activation": "ReLU + Sigmoid output",
+  "training_samples": 210240,
+  "test_samples": 52560,
+  "dataset_period": "1 year (365 days, reading every 2 minutes)",
+  "total_dataset": 262800,
+  "onnx_opset": 11,
+  "target_platform": "rv1103 (Luckfox Pico Plus)",
+  "thresholds": {
+    "DANGER": "prob >= 0.75",
+    "WARNING": "prob >= 0.40",
+    "SAFE": "prob < 0.40"
+  },
+  "sensor_ranges": {
+    "water_level_cm": "0 - 400",
+    "rain_detected": "0 or 1",
+    "flow_rate_lpm": "0 - 60"
+  }
+}

@@ -1,0 +1,15 @@
+Component,Signal,Header Pin #,Rockchip GPIO #,Label on Image,Safety Requirement
+Power (5V),VCC,40,N/A,VBUS,Main Power for Sensors
+Power (3.3V),VCC,36,N/A,3V3_OUT,Power for Rain Sensor / LLC
+Ground,GND,38,N/A,GND,Connect to Breadboard (-) Rail
+Rain Sensor,Digital,7,52,GPIO1_C4_d,Direct connection
+Flow Meter,Pulse,19,56,GPIO1_D0_d,MUST use LLC (5V -> 3.3V)
+Ultrasonic 1,Trig,4,55,GPIO1_C7_d,Direct connection
+Ultrasonic 1,Echo,5,54,GPIO1_C6_d,MUST use LLC (5V -> 3.3V)
+Ultrasonic 2,Trig,15,50,GPIO1_C2_d,Direct connection
+Ultrasonic 2,Echo,16,51,GPIO1_C3_d,MUST use LLC (5V -> 3.3V)
+Button: FLOOD,Switch,12,48,GPIO1_C0_d,Connect other side to 3.3V (ACTIVE HIGH)
+Button: NORMAL,Switch,14,49,GPIO1_C1_d,Connect other side to 3.3V (ACTIVE HIGH)
+Buzzer,Signal,6,53,GPIO1_C5_d,Connect other side to GND
+LED: Internet,Anode,24,101,GPIO3_A5_u,Use 330 ohm Resistor
+LED: MQTT,Anode,25,100,GPIO3_A4_d,Use 330 ohm Resistor

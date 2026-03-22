@@ -1,0 +1,8 @@
+# Edge Device (Luckfox Pico Plus)
+python-periphery>=2.4.0
+
+# Network & APIs (Web Dashboard & Alerts)
+Flask>=2.2.0
+paho-mqtt>=1.6.0
+requests>=2.28.0
+python-dotenv>=1.0.0

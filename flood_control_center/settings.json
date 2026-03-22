@@ -1,0 +1,1 @@
+{"enabled": true, "email": "test@example.com", "webhook": "http://127.0.0.1:9999/dummy-url"}
